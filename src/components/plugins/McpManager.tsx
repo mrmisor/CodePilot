@@ -9,6 +9,7 @@ import { CodePilotIcon } from "@/components/ui/semantic-icon";
 import { McpServerList, type McpRuntimeStatus } from "@/components/plugins/McpServerList";
 import { McpServerEditor } from "@/components/plugins/McpServerEditor";
 import { McpServerDetailDialog } from "@/components/plugins/McpServerDetailDialog";
+import { CodexConfigMcpSection } from "@/components/plugins/CodexConfigMcpSection";
 import { ConfigEditor } from "@/components/plugins/ConfigEditor";
 import { BuiltInMcpSection } from "@/components/plugins/BuiltInMcpSection";
 import { BUILTIN_MCP_CATALOG } from "@/lib/builtin-mcp-catalog";
@@ -365,6 +366,11 @@ export const McpManager = forwardRef<McpManagerHandle, McpManagerProps>(function
             </p>
           );
         })()}
+
+        {/* Codex-side servers (config.toml). They are NOT in the Claude
+            settings list above, so the per-server approval policy would
+            otherwise be unreachable for exactly the servers it targets. */}
+        <CodexConfigMcpSection search={search} />
 
         {/* Hide the 已安装 section entirely when a search filters
             everything out — otherwise an empty header sits above the

@@ -594,6 +594,14 @@ const en = {
   'mcp.formTab': 'Form',
   'mcp.jsonEditTab': 'JSON',
   'mcp.saveChanges': 'Save Changes',
+  'mcp.approvalPolicy.title': 'Tool-call approval',
+  'mcp.approvalPolicy.description': 'How Codex handles this server\'s tool calls. Not listed means the call is declined. Built-in CodePilot servers keep a fixed policy.',
+  'mcp.approvalPolicy.deny': 'Deny',
+  'mcp.approvalPolicy.ask': 'Ask me',
+  'mcp.approvalPolicy.allow': 'Auto-approve',
+  'mcp.approvalPolicySaveFailed': 'Could not save the approval policy.',
+  'mcp.codexConfig.sectionTitle': 'Codex MCP servers',
+  'mcp.codexConfig.sectionDescription': 'Servers declared in your Codex config.toml. Codex owns the connection; CodePilot only decides whether a tool call is denied, asked, or auto-approved.',
 
   // ── Folder picker ───────────────────────────────────────────
   'folderPicker.title': 'Select a project folder',

@@ -48,6 +48,8 @@ import {
   McpServerEditorForm,
   type McpServerEditorFormHandle,
 } from "./McpServerEditorForm";
+import { McpApprovalPolicyControl } from "./McpApprovalPolicyControl";
+import { isCodexBuiltinMcpServerName } from "@/lib/codex/mcp-server-names";
 
 export interface McpRuntimeStatusForDetail {
   name: string;
@@ -94,6 +96,14 @@ function getStatusPill(status: McpRuntimeStatusForDetail["status"]) {
     default:
       return null;
   }
+}
+
+/**
+ * Built-ins keep their product-level policy; the approval control is only
+ * meaningful for servers the user configured themselves.
+ */
+function isBuiltinServer(name: string): boolean {
+  return isCodexBuiltinMcpServerName(name);
 }
 
 export function McpServerDetailDialog({
@@ -202,6 +212,12 @@ export function McpServerDetailDialog({
                 {commandLine}
               </p>
             </section>
+
+            {!isBuiltinServer(name) && (
+              <section>
+                <McpApprovalPolicyControl name={name} />
+              </section>
+            )}
 
             <section>
               <h5 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mb-1.5">
