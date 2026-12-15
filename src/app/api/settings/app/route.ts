@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSetting, setSetting } from '@/lib/db';
 import { isRuntimeRolloutEnabled } from '@/lib/runtime/runtime-catalog';
+import { validateMcpPolicySetting } from '@/lib/mcp-approval-policy';
 
 /**
  * CodePilot app-level settings (stored in SQLite, separate from ~/.claude/settings.json).
@@ -19,9 +20,11 @@ const ALLOWED_KEYS = [
   'default_panel',
   'agent_runtime',
   'cli_enabled',
+  'mcp_server_allowlist',
   // Feature announcement dismiss flags (persist across Electron restarts)
   'codepilot:announcement:v0.48-agent-engine',
 ];
+
 
 export async function GET() {
   try {
@@ -56,6 +59,10 @@ export async function PUT(request: NextRequest) {
     for (const [key, value] of Object.entries(settings)) {
       if (!ALLOWED_KEYS.includes(key)) continue;
       const strValue = String(value ?? '').trim();
+      const invalid = validateMcpPolicySetting(key, strValue);
+      if (invalid) {
+        return NextResponse.json({ error: invalid }, { status: 422 });
+      }
       if (strValue) {
         // Don't overwrite token if user sent the masked version back
         if (key === 'anthropic_auth_token' && strValue.startsWith('***')) {

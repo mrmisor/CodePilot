@@ -520,6 +520,14 @@ const zh: Record<TranslationKey, string> = {
   'mcp.formTab': '表单',
   'mcp.jsonEditTab': 'JSON',
   'mcp.saveChanges': '保存更改',
+  'mcp.approvalPolicy.title': '工具调用审批',
+  'mcp.approvalPolicy.description': 'Codex 如何处理此服务的工具调用；未列出的服务默认拒绝。CodePilot 内置服务的策略固定，不可修改。',
+  'mcp.approvalPolicy.deny': '拒绝',
+  'mcp.approvalPolicy.ask': '每次询问',
+  'mcp.approvalPolicy.allow': '自动批准',
+  'mcp.approvalPolicySaveFailed': '审批策略保存失败。',
+  'mcp.codexConfig.sectionTitle': 'Codex MCP 服务',
+  'mcp.codexConfig.sectionDescription': '来自 Codex config.toml 的服务。连接由 Codex 管理；CodePilot 只决定工具调用是拒绝、询问还是自动批准。',
 
   // ── Folder picker ───────────────────────────────────────────
   'folderPicker.title': '选择项目文件夹',

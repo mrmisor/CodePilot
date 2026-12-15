@@ -16,6 +16,8 @@ import { translateCodexNotification } from '../../lib/codex/event-mapper';
 import {
   codexElicitationPolicy,
   handleCodexMcpElicitationApproval,
+  readMcpPolicyConfig,
+  resolveMcpElicitationPolicy,
 } from '../../lib/codex/mcp-elicitation';
 import { resolvePendingPermission } from '../../lib/permission-registry';
 import {
@@ -230,12 +232,68 @@ describe('codexElicitationPolicy — built-in MCP tool-call approval classificat
     assert.equal(codexElicitationPolicy('codepilot_cli_tools_write'), 'user_approval');
   });
 
-  it('unknown server / null / undefined → decline (never blanket-accept)', () => {
+  it('unconfigured third-party servers → decline (upgrade never widens access)', () => {
+    const empty = {};
     for (const s of ['user_weather', 'chrome-devtools', 'some_mutating_server']) {
-      assert.equal(codexElicitationPolicy(s), 'decline', `${s} must decline`);
+      assert.equal(resolveMcpElicitationPolicy(s, empty), 'decline', `${s} must decline`);
     }
-    assert.equal(codexElicitationPolicy(null), 'decline');
-    assert.equal(codexElicitationPolicy(undefined), 'decline');
+    assert.equal(resolveMcpElicitationPolicy(null, empty), 'decline');
+    assert.equal(resolveMcpElicitationPolicy(undefined, empty), 'decline');
+    assert.equal(resolveMcpElicitationPolicy('   ', empty), 'decline');
+    // The live classifier shares the same default (no allowlist row stored).
+    assert.equal(codexElicitationPolicy('user_weather'), 'decline');
+  });
+
+  it('allowlist grants exactly the configured policy', () => {
+    const ask = { workpanel: 'user_approval' as const };
+    assert.equal(resolveMcpElicitationPolicy('workpanel', ask), 'user_approval');
+    const allow = { 'chrome-devtools': 'auto_accept' as const };
+    assert.equal(resolveMcpElicitationPolicy('chrome-devtools', allow), 'auto_accept');
+  });
+
+  it('trimmed server names resolve to the stored entry', () => {
+    assert.equal(
+      resolveMcpElicitationPolicy('  workpanel  ', { workpanel: 'user_approval' }),
+      'user_approval',
+    );
+  });
+
+  it('built-ins cannot be overridden by the allowlist', () => {
+    const overridden = {
+      codepilot_tasks: 'auto_accept' as const,
+      codepilot_memory: 'user_approval' as const,
+    };
+    assert.equal(resolveMcpElicitationPolicy('codepilot_tasks', overridden), 'user_approval');
+    assert.equal(resolveMcpElicitationPolicy('codepilot_memory', overridden), 'auto_accept');
+  });
+});
+
+describe('readMcpPolicyConfig — malformed config never widens access', () => {
+  it('broken JSON / non-object / array degrade to empty', () => {
+    for (const raw of ['{not json', '[]', '"auto_accept"', 'null', '42']) {
+      assert.deepEqual(readMcpPolicyConfig(() => raw), {}, `raw=${raw}`);
+    }
+    assert.deepEqual(readMcpPolicyConfig(() => undefined), {});
+  });
+
+  it('unknown policy values and blank names are dropped', () => {
+    const cfg = readMcpPolicyConfig(() =>
+      JSON.stringify({ workpanel: 'always_yes', '  ': 'auto_accept', ok: 'user_approval' }),
+    );
+    assert.deepEqual(cfg, { ok: 'user_approval' });
+  });
+
+  it('a throwing settings reader degrades to empty instead of failing the RPC', () => {
+    const cfg = readMcpPolicyConfig(() => {
+      throw new Error('CODEPILOT_DB_STARTUP_BLOCKED');
+    });
+    assert.deepEqual(cfg, {});
+    assert.equal(resolveMcpElicitationPolicy('workpanel', cfg), 'decline');
+  });
+
+  it('trims stored names', () => {
+    const cfg = readMcpPolicyConfig(() => JSON.stringify({ '  workpanel  ': 'user_approval' }));
+    assert.deepEqual(cfg, { workpanel: 'user_approval' });
   });
 });
 

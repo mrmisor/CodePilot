@@ -3,22 +3,32 @@
  *
  * Under `approvalPolicy: on-request`, Codex sends an MCP tool-call APPROVAL
  * to the client as a `mcpServer/elicitation/request` (server→client). How we
- * answer depends on the built-in server's policy (declared in
- * `builtin-mcp-servers.ts`):
+ * answer depends on the ORIGIN of the server:
  *
- *   - `auto_accept` (safe-read: memory, widget) → accept immediately.
- *   - `user_approval` (mutating / side-effecting: tasks) → route to the
- *     user's approval flow (reuse `registerPendingPermission` +
+ *   - CodePilot built-ins (`builtin-mcp-servers.ts`) use their declared
+ *     `elicitationPolicy`. This is a product decision and cannot be
+ *     overridden by user settings.
+ *   - Third-party servers (anything the user configured in their own
+ *     `~/.codex/config.toml`) resolve through the `mcp_server_allowlist`
+ *     setting: `auto_accept` accepts, `user_approval` routes to the user's
+ *     approval flow (reuse `registerPendingPermission` +
  *     `permission_request` SSE, the same path Codex's native approval-bridge
- *     uses); accept ONLY if the user approves. Never auto-run.
- *   - `decline` (unknown server) → safe decline.
+ *     uses); accept ONLY if the user approves.
+ *   - Anything unconfigured declines. That is the default: an upgrade must
+ *     never widen what a third-party server may do without the user saying so.
  *
- * `codexElicitationPolicy` is a pure classifier (unit-tested) — the
- * regression we must prevent is "someone flips it to blanket accept/decline".
+ * Two invariants this module must keep:
+ *   1. Resolution is BUILT-IN FIRST, so a DB failure can never change a
+ *      built-in's policy (and never turns a safe-read into a decline).
+ *   2. Reading settings never throws. A blocked/corrupt DB degrades to
+ *      "nothing configured" → decline, not an RPC error that Codex would
+ *      surface as a tool failure.
+ *
+ * `resolveMcpElicitationPolicy` is a pure decision function (unit-tested).
  */
 
 import type { PermissionRequestEvent } from '@/types';
-import { createPermissionRequest, getPermissionRequest } from '@/lib/db';
+import { createPermissionRequest, getPermissionRequest, getSetting } from '@/lib/db';
 import { issueApprovalToken } from '@/lib/permission-approval-token';
 import { registerPendingPermission, buildPermissionResolvedEvent } from '@/lib/permission-registry';
 import { getBuiltinMcpServer, type ElicitationPolicy } from './builtin-mcp-servers';
@@ -35,15 +45,84 @@ export type CodexElicitationDecision = ElicitationPolicy | 'decline';
 export const ACCEPT_ELICITATION: CodexElicitationResponse = { action: 'accept', content: {}, _meta: null };
 export const DECLINE_ELICITATION: CodexElicitationResponse = { action: 'decline', content: null, _meta: null };
 
+/** Settings key holding the third-party allowlist (JSON object). */
+export const MCP_ALLOWLIST_SETTING_KEY = 'mcp_server_allowlist';
+
+export type McpPolicyReader = (key: string) => string | undefined;
+
+/** Parsed allowlist. An empty object means "nothing is trusted". */
+export type McpPolicyConfig = Readonly<Record<string, ElicitationPolicy>>;
+
+const POLICY_VALUES: readonly string[] = ['auto_accept', 'user_approval'];
+
+/**
+ * Parse the persisted allowlist. Malformed values, unknown policy names and
+ * non-string entries are dropped — a configuration error must never widen
+ * access.
+ */
+export function readMcpPolicyConfig(read: McpPolicyReader = getSetting): McpPolicyConfig {
+  const allowlist: Record<string, ElicitationPolicy> = {};
+  let raw: string | undefined;
+  try {
+    raw = read(MCP_ALLOWLIST_SETTING_KEY);
+  } catch {
+    // DB blocked/corrupt (CODEPILOT_DB_STARTUP_BLOCKED and friends).
+    return allowlist;
+  }
+  if (!raw) return allowlist;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return allowlist;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return allowlist;
+
+  for (const [name, policy] of Object.entries(parsed as Record<string, unknown>)) {
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    if (typeof policy !== 'string' || !POLICY_VALUES.includes(policy)) continue;
+    allowlist[trimmed] = policy as ElicitationPolicy;
+  }
+  return allowlist;
+}
+
+/**
+ * Pure decision function — no DB access, so tests can pin every branch.
+ *
+ * Precedence: built-in > allowlist > decline.
+ * Built-ins win deliberately: editing `codepilot_tasks` to `auto_accept` must
+ * not silently disable the approval gate that server was designed with.
+ */
+export function resolveMcpElicitationPolicy(
+  serverName: string | null | undefined,
+  config: McpPolicyConfig,
+): CodexElicitationDecision {
+  const name = serverName?.trim();
+  if (!name) return 'decline';
+
+  const builtin = getBuiltinMcpServer(name);
+  if (builtin) return builtin.elicitationPolicy;
+
+  return config[name] ?? 'decline';
+}
+
 /**
  * Classify how to answer an elicitation by its originating MCP server name.
- * Known built-ins use their declared `elicitationPolicy`; anything else
- * declines (the safe default — never blanket-accept an unknown server).
+ *
+ * Built-ins resolve without touching the DB; only third-party names read the
+ * allowlist. The lists are tiny and read on every call on purpose — a stale
+ * cache here would mean a revoked server keeps acting.
  */
 export function codexElicitationPolicy(serverName: string | null | undefined): CodexElicitationDecision {
-  if (!serverName) return 'decline';
-  const entry = getBuiltinMcpServer(serverName);
-  return entry ? entry.elicitationPolicy : 'decline';
+  const name = serverName?.trim();
+  if (!name) return 'decline';
+
+  const builtin = getBuiltinMcpServer(name);
+  if (builtin) return builtin.elicitationPolicy;
+
+  return readMcpPolicyConfig()[name] ?? 'decline';
 }
 
 /**
@@ -76,13 +155,25 @@ export async function handleCodexMcpElicitationApproval(args: {
   // Idempotency: a duplicate elicitation RPC must NOT double-prompt or
   // re-INSERT (UNIQUE id). Soft-decline the duplicate; the original prompt
   // drives the real decision for the original RPC.
-  if (getPermissionRequest(requestId)) {
-    return DECLINE_ELICITATION;
+  //
+  // The lookup can fail when the DB bootstrap is blocked. That must NOT turn
+  // into a JSON-RPC error (Codex would surface it as a tool failure rather
+  // than a refusal), so an unreadable DB degrades to the idempotency miss and
+  // the flow continues into the user-approval path below.
+  try {
+    if (getPermissionRequest(requestId)) {
+      return DECLINE_ELICITATION;
+    }
+  } catch (err) {
+    console.warn('[codex.mcp-elicitation] idempotency lookup unavailable:', err);
   }
 
   const toolName = `${args.serverName} (MCP tool)`;
-  const description = args.message?.trim()
-    ? args.message
+  // A third-party server controls `message`. Keep it as context, but lead with
+  // OUR attribution so the approval card never reads as CodePilot's own copy.
+  const details = args.message?.trim();
+  const description = details
+    ? `The ${args.serverName} MCP server wants to run a tool. Server-provided message: ${details}`
     : `The ${args.serverName} MCP server wants to run a tool.`;
   const toolInput: Record<string, unknown> = {
     server: args.serverName,

@@ -49,6 +49,8 @@ import {
   type McpServerEditorFormHandle,
 } from "./McpServerEditorForm";
 import { getLocalizedMcpStatusPill, type NativeMcpMetricsDto } from "./McpServerList";
+import { McpApprovalPolicyControl } from "./McpApprovalPolicyControl";
+import { isCodexBuiltinMcpServerName } from "@/lib/codex/mcp-server-names";
 
 export interface McpRuntimeStatusForDetail {
   name: string;
@@ -82,6 +84,13 @@ function getTransportInfo(server: MCPServer | null): { label: string; iconKind: 
   }
 }
 
+/**
+ * Built-ins keep their product-level policy; the approval control is only
+ * meaningful for servers the user configured themselves.
+ */
+function isBuiltinServer(name: string): boolean {
+  return isCodexBuiltinMcpServerName(name);
+}
 export function McpServerDetailDialog({
   open,
   onOpenChange,
@@ -196,6 +205,12 @@ export function McpServerDetailDialog({
                   : t("plugins.metrics.latencyUnsupported" as TranslationKey)}
               </p>
             </section>
+
+            {!isBuiltinServer(name) && (
+              <section>
+                <McpApprovalPolicyControl name={name} />
+              </section>
+            )}
 
             <section>
               <h5 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mb-1.5">

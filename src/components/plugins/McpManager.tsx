@@ -29,6 +29,7 @@ import {
 } from "@/components/plugins/ExtensionRuntimeRow";
 import { McpServerEditor } from "@/components/plugins/McpServerEditor";
 import { McpServerDetailDialog } from "@/components/plugins/McpServerDetailDialog";
+import { CodexConfigMcpSection } from "@/components/plugins/CodexConfigMcpSection";
 import { ConfigEditor } from "@/components/plugins/ConfigEditor";
 import { BuiltInMcpSection } from "@/components/plugins/BuiltInMcpSection";
 import { BUILTIN_MCP_CATALOG } from "@/lib/builtin-mcp-catalog";
@@ -401,6 +402,11 @@ export const McpManager = forwardRef<McpManagerHandle, McpManagerProps>(function
             {t('plugins.search.noResults' as TranslationKey)}
           </p>
         )}
+
+        {/* Codex-side servers (config.toml). They are NOT in the Claude
+            settings list above, so the per-server approval policy would
+            otherwise be unreachable for exactly the servers it targets. */}
+        <CodexConfigMcpSection search={search} />
 
         {(filteredServerCount > 0 || (!query && runtimeFilter === "all" && !loading)) && (
           <>
